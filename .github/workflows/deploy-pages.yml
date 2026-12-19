@@ -7,39 +7,51 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
-
-env:
-  VITE_SUPABASE_URL: https://bdrexwsbvydkfsnttcyu.supabase.co
-  VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_zWORuIItCCrfF-BtTOTjzw_eVPwwFcG
-  VITE_APP_ENV: production
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npm run lint
-      - run: npm run build
-      - uses: actions/configure-pages@v5
-        with:
-          enablement: true
+      - name: Preparar redirecionamento
+        run: |
+          mkdir -p dist
+          cp legacy-redirect/index.html dist/index.html
+          cp legacy-redirect/index.html dist/404.html
+          touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Verificar disponibilidade do pacote
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..8}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \\
+              --jq '.artifacts[] | select(.name == "github-pages" and (.expired | not)) | .name' \\
+              | grep -qx github-pages; then
+              exit 0
+            fi
+            sleep 4
+          done
+          echo "O pacote do redirecionamento não ficou disponível."
+          exit 1
       - name: Publicar
         id: deployment
         uses: actions/deploy-pages@v4
